@@ -1,4 +1,4 @@
-# Source Map: `serializacao.py` (2771 lines)
+# Source Map: `serializacao.py` (2881 lines)
 
 XML serialization of NF-e, NFC-e, NFS-e and MDF-e documents into SEFAZ-compliant XML format.
 
@@ -6,20 +6,20 @@ XML serialization of NF-e, NFC-e, NFS-e and MDF-e documents into SEFAZ-compliant
 
 | Class | Lines | Purpose |
 |-------|-------|---------|
-| `Serializacao` | 30-63 | Abstract base class (not instantiable directly) |
-| `SerializacaoXML` | 66-1860 | Main NF-e/NFC-e XML serialization |
-| `SerializacaoQrcode` | 2102-2206 | NFC-e QR Code generation |
-| `SerializacaoNfse` | 2209-2275 | NFS-e serialization (Betha/Ginfes) |
-| `SerializacaoQrcodeMDFe` | 2278-2301 | MDF-e QR Code generation |
-| `SerializacaoMDFe` | 2304-2771 | MDF-e XML serialization |
+| `Serializacao` | 31-65 | Abstract base class (not instantiable directly) |
+| `SerializacaoXML` | 67-2222 | Main NF-e/NFC-e XML serialization |
+| `SerializacaoQrcode` | 2225-2309 | NFC-e QR Code generation |
+| `SerializacaoNfse` | 2312-2378 | NFS-e serialization (Betha/Ginfes) |
+| `SerializacaoQrcodeMDFe` | 2381-2404 | MDF-e QR Code generation |
+| `SerializacaoMDFe` | 2407-2881 | MDF-e XML serialization |
 
 ---
 
-## `Serializacao` (base class) — Lines 30-63
+## `Serializacao` (base class) — Lines 31-65
 
 Abstract base for all serializers. Stores `_fonte_dados`, `_ambiente` (1=prod, 2=homolog), `_contingencia`, `_so_cpf`.
 
-## `SerializacaoXML` — Lines 66-1860
+## `SerializacaoXML` — Lines 67-2222
 
 ### Exported Methods
 | Method | Lines | Purpose |
@@ -48,9 +48,9 @@ Abstract base for all serializers. Stores `_fonte_dados`, `_ambiente` (1=prod, 2
 | `_serializar_imposto_pis()` | 1128-1200 | PIS tax |
 | `_serializar_imposto_cofins()` | 1202-1277 | COFINS tax |
 | `_serializar_imposto_importacao()` | 1279-1301 | Import tax (II) |
-| `_serializar_imposto_ibscbs()` | 1310-1328 | **Reforma Tributaria** — dispatches IBSCBS + IS serialization |
-| `_serializar_ibscbs()` | 1330-1369 | IBSCBS (IBS + CBS) — `<IBSCBS>` as direct child of `<imposto>` |
-| `_serializar_is()` | 1371-1386 | IS (Imposto Seletivo) — ready but not called until 2027 |
+| `_serializar_imposto_ibscbs()` | 1310-1328 | **Reforma Tributaria** — emits `<IS>` (when `is_cst_selec`) then `<IBSCBS>` |
+| `_serializar_ibscbs()` | 1330-1369 | IBSCBS (IBS + CBS) — `<IBSCBS>`, item group routed on `ibscbs_grupo`; `_serializar_tributo_ibscbs()` emits rate, gDif, gRed, amount |
+| `_serializar_is()` | 1371-1386 | IS (Imposto Seletivo) — CSTIS, cClassTribIS, vBCIS/pIS/adRemIS/uTrib/qTrib/vIS |
 | `_serializar_declaracao_importacao()` | 1388-1438 | Import declaration (DI) |
 
 ### ICMS Modalities Detail (within `_serializar_imposto_icms`)
@@ -93,7 +93,7 @@ Abstract base for all serializers. Stores `_fonte_dados`, `_ambiente` (1=prod, 2
 | Authorized XML | 1681-1682 | `<autXML>` |
 | Items | 1684-1691 | `<det>` with nItem |
 | Totals (ICMSTot) | 1693-1786 | `<total><ICMSTot>` all legacy tax totals |
-| **Totals (IBSCBSTot)** | 1788-1833 | `<total><IBSCBSTot>` Reforma Tributaria totals (vBCIBSCBS, gIBS, gCBS) |
+| **Totals (IBSCBSTot)** | 1788-1833 | `<total>` `<ISTot>`, `<IBSCBSTot>` (vBCIBSCBS, gIBS, gCBS with vDif, gMono) and `<vNFTot>` |
 | Transport | 1835-1878 | `<transp>` modFrete, carrier, vehicle, volumes |
 | Billing | ~1880-1900 | `<cobr>` fat, dup |
 | Payment | ~1902-1930 | `<pag>` detPag |
@@ -102,19 +102,21 @@ Abstract base for all serializers. Stores `_fonte_dados`, `_ambiente` (1=prod, 2
 
 ---
 
-## `SerializacaoQrcode` — Lines 2102-2206
+## `SerializacaoQrcode` — Lines 2225-2309
 
-Generates NFC-e QR Code URL. Handles online/offline modes and state-specific URL patterns (SP, BA, MG, etc.).
+Generates the `<infNFeSupl>` block. `<qrCode>` handles online/offline modes and the
+state-specific host/path patterns; `<urlChave>` is a separate registry and comes straight from
+`webservices.url_consulta_chave` — never concatenate a host onto it (DEV-2468, rejeicao 878).
 
-## `SerializacaoNfse` — Lines 2209-2275
+## `SerializacaoNfse` — Lines 2312-2378
 
 Delegates to Betha or Ginfes serializers. Methods: `gerar`, `gerar_lote`, `consultar_nfse`, `consultar_lote`, `consultar_rps`, `consultar_situacao_lote`, `cancelar`.
 
-## `SerializacaoQrcodeMDFe` — Lines 2278-2301
+## `SerializacaoQrcodeMDFe` — Lines 2381-2404
 
 Generates MDF-e QR Code URL using SVRS endpoint.
 
-## `SerializacaoMDFe` — Lines 2304-2771
+## `SerializacaoMDFe` — Lines 2407-2881
 
 ### Methods
 | Method | Lines | Purpose |

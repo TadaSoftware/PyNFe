@@ -1,0 +1,2 @@
+# Official SEFAZ schemas, kept byte-for-byte (upstream trailing whitespace included).
+tests/fixtures/xsd_rtc/** -whitespace

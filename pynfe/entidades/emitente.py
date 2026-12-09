@@ -28,6 +28,9 @@ class Emitente(Entidade):
     # - Codigo de Regime Tributario (obrigatorio)
     codigo_de_regime_tributario = str()
 
+    # - Tipo de regime de apuracao do IBS/CBS (tpRegimeIBSCBS, NT 2026.005): 1-4; empty emits nothing
+    tipo_de_regime_ibscbs = str()
+
     # Endereco
     # - Logradouro (obrigatorio)
     endereco_logradouro = str()

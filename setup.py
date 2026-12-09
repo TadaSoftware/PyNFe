@@ -31,7 +31,8 @@ setuptools.setup(
     },
     install_requires=[
         "pyopenssl>=23.0.0",
-        "requests",
+        "requests>=2.32.4",
+        "certifi>=2026.10.19",
         "lxml",
         "signxml",
     ],
@@ -43,5 +44,5 @@ setuptools.setup(
         "impressao": ["brazilfiscalreport[damdfe]"],
     },
     zip_safe=False,
-    python_requires=">=3.8",
+    python_requires=">=3.10",
 )

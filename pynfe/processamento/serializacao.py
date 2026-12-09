@@ -18,6 +18,8 @@ from pynfe.utils import (
 )
 from pynfe.utils.flags import (
     CODIGOS_ESTADOS,
+    IBSCBS_GRUPO_GIBSCBS,
+    IBSCBS_GRUPO_GIBSCBS_MONO,
     NAMESPACE_MDFE,
     NAMESPACE_NFE,
     NAMESPACE_SIG,
@@ -25,7 +27,7 @@ from pynfe.utils.flags import (
     VERSAO_PADRAO,
     VERSAO_QRCODE,
 )
-from pynfe.utils.webservices import MDFE, NFCE
+from pynfe.utils.webservices import MDFE, NFCE, qrcode_host, url_consulta_chave
 
 
 class Serializacao(object):
@@ -141,6 +143,8 @@ class SerializacaoXML(Serializacao):
             if emitente.cnae_fiscal:
                 etree.SubElement(raiz, "CNAE").text = emitente.cnae_fiscal
         etree.SubElement(raiz, "CRT").text = emitente.codigo_de_regime_tributario
+        if emitente.tipo_de_regime_ibscbs:
+            etree.SubElement(raiz, "tpRegimeIBSCBS").text = emitente.tipo_de_regime_ibscbs
         if retorna_string:
             return etree.tostring(raiz, encoding="unicode", pretty_print=True)
         else:
@@ -345,6 +349,10 @@ class SerializacaoXML(Serializacao):
             1=Valor do item (vProd) compõe o valor total da NF-e (vProd) (v2.0)
         """
         etree.SubElement(prod, "indTot").text = str(produto_servico.ind_total)
+        if produto_servico.codigo_atividade_simples_nacional:
+            etree.SubElement(
+                prod, "cAtivSN"
+            ).text = produto_servico.codigo_atividade_simples_nacional
 
         # DI - Declaração de Importação
         self._serializar_declaracao_importacao(
@@ -1316,86 +1324,164 @@ class SerializacaoXML(Serializacao):
     # Reforma Tributaria - IVA Dual (NT 2025.002-RTC)
     # =============================================
 
-    # CSTs that have taxable values (vBC, rates, amounts)
-    _IBSCBS_CST_TRIBUTADOS = ("000", "010", "200", "400", "510", "600", "620", "800", "810", "900")
-
     def _serializar_imposto_ibscbs(
         self, produto_servico, modelo, tag_raiz="imposto", retorna_string=True
     ):
-        """Serializa grupo IBSCBS (Group UB) como filho direto de <imposto>.
+        """Serializa <IS> e <IBSCBS> (Group UB), filhos diretos de <imposto>, nessa ordem."""
+        if produto_servico.is_cst_selec:
+            self._serializar_is(produto_servico, tag_raiz)
 
-        Nota: <IS> (Imposto Seletivo) so entra no schema a partir de 2027.
-        O metodo _serializar_is() esta pronto mas nao e chamado ate que o
-        schema PL 010b inclua o elemento IS dentro de <imposto>.
-        """
-        has_ibscbs = produto_servico.ibscbs_cst
-
-        if not has_ibscbs:
-            return
-
-        self._serializar_ibscbs(produto_servico, tag_raiz)
-
-        # IS: descomentar quando schema suportar (previsto para 2027)
-        # if produto_servico.is_cst_selec:
-        #     self._serializar_is(produto_servico, tag_raiz)
+        if produto_servico.ibscbs_cst:
+            self._serializar_ibscbs(produto_servico, tag_raiz)
 
     def _serializar_ibscbs(self, produto_servico, tag_raiz):
-        """Serializa <IBSCBS> com gIBSCBS contendo gIBSUF, gIBSMun e gCBS."""
+        """Serializa <IBSCBS>; o grupo do item vem de ``ibscbs_grupo``, nunca do CST."""
         ibscbs = etree.SubElement(tag_raiz, "IBSCBS")
         etree.SubElement(ibscbs, "CST").text = produto_servico.ibscbs_cst
 
         if produto_servico.ibscbs_c_class_trib:
             etree.SubElement(ibscbs, "cClassTrib").text = produto_servico.ibscbs_c_class_trib
 
-        if produto_servico.ibscbs_cst in self._IBSCBS_CST_TRIBUTADOS:
-            gibscbs = etree.SubElement(ibscbs, "gIBSCBS")
+        if produto_servico.ibscbs_grupo == IBSCBS_GRUPO_GIBSCBS_MONO:
+            self._serializar_gibscbs_mono(produto_servico, ibscbs)
+        elif produto_servico.ibscbs_grupo == IBSCBS_GRUPO_GIBSCBS:
+            self._serializar_gibscbs(produto_servico, ibscbs)
 
-            etree.SubElement(gibscbs, "vBC").text = "{:.2f}".format(produto_servico.ibscbs_vbc or 0)
+    def _serializar_gibscbs(self, produto_servico, ibscbs):
+        """Serializa <gIBSCBS> (TCIBS): vBC, gIBSUF, gIBSMun, vIBS e gCBS."""
+        gibscbs = etree.SubElement(ibscbs, "gIBSCBS")
 
-            # gIBSUF
-            gibsuf = etree.SubElement(gibscbs, "gIBSUF")
-            etree.SubElement(gibsuf, "pIBSUF").text = "{:.4f}".format(
-                produto_servico.ibscbs_p_ibs_uf or 0
-            )
-            etree.SubElement(gibsuf, "vIBSUF").text = "{:.2f}".format(
-                produto_servico.ibscbs_v_ibs_uf or 0
-            )
+        etree.SubElement(gibscbs, "vBC").text = "{:.2f}".format(produto_servico.ibscbs_vbc or 0)
+        self._serializar_tributo_ibscbs(
+            gibscbs,
+            "gIBSUF",
+            "pIBSUF",
+            produto_servico.ibscbs_p_ibs_uf,
+            produto_servico.ibscbs_p_dif_ibs_uf,
+            produto_servico.ibscbs_v_dif_ibs_uf,
+            produto_servico.ibscbs_p_red_aliq_ibs_uf,
+            produto_servico.ibscbs_p_aliq_efet_ibs_uf,
+            "vIBSUF",
+            produto_servico.ibscbs_v_ibs_uf,
+        )
+        self._serializar_tributo_ibscbs(
+            gibscbs,
+            "gIBSMun",
+            "pIBSMun",
+            produto_servico.ibscbs_p_ibs_mun,
+            produto_servico.ibscbs_p_dif_ibs_mun,
+            produto_servico.ibscbs_v_dif_ibs_mun,
+            produto_servico.ibscbs_p_red_aliq_ibs_mun,
+            produto_servico.ibscbs_p_aliq_efet_ibs_mun,
+            "vIBSMun",
+            produto_servico.ibscbs_v_ibs_mun,
+        )
+        etree.SubElement(gibscbs, "vIBS").text = "{:.2f}".format(produto_servico.ibscbs_v_ibs or 0)
+        self._serializar_tributo_ibscbs(
+            gibscbs,
+            "gCBS",
+            "pCBS",
+            produto_servico.ibscbs_p_cbs,
+            produto_servico.ibscbs_p_dif_cbs,
+            produto_servico.ibscbs_v_dif_cbs,
+            produto_servico.ibscbs_p_red_aliq_cbs,
+            produto_servico.ibscbs_p_aliq_efet_cbs,
+            "vCBS",
+            produto_servico.ibscbs_v_cbs,
+        )
 
-            # gIBSMun
-            gibsmun = etree.SubElement(gibscbs, "gIBSMun")
-            etree.SubElement(gibsmun, "pIBSMun").text = "{:.4f}".format(
-                produto_servico.ibscbs_p_ibs_mun or 0
-            )
-            etree.SubElement(gibsmun, "vIBSMun").text = "{:.2f}".format(
-                produto_servico.ibscbs_v_ibs_mun or 0
-            )
+    @staticmethod
+    def _serializar_tributo_ibscbs(
+        gibscbs,
+        tag,
+        tag_aliquota,
+        aliquota,
+        p_dif,
+        v_dif,
+        p_red_aliq,
+        p_aliq_efet,
+        tag_valor,
+        valor,
+    ):
+        """Serializa gIBSUF/gIBSMun/gCBS na ordem do XSD: aliquota, gDif, gRed, valor."""
+        grupo = etree.SubElement(gibscbs, tag)
+        etree.SubElement(grupo, tag_aliquota).text = "{:.4f}".format(aliquota or 0)
+        if p_dif:
+            g_dif = etree.SubElement(grupo, "gDif")
+            etree.SubElement(g_dif, "pDif").text = "{:.4f}".format(p_dif)
+            etree.SubElement(g_dif, "vDif").text = "{:.2f}".format(v_dif or 0)
+        if p_red_aliq:
+            g_red = etree.SubElement(grupo, "gRed")
+            etree.SubElement(g_red, "pRedAliq").text = "{:.4f}".format(p_red_aliq)
+            etree.SubElement(g_red, "pAliqEfet").text = "{:.4f}".format(p_aliq_efet or 0)
+        etree.SubElement(grupo, tag_valor).text = "{:.2f}".format(valor or 0)
 
-            # vIBS total
-            etree.SubElement(gibscbs, "vIBS").text = "{:.2f}".format(
-                produto_servico.ibscbs_v_ibs or 0
-            )
+    def _serializar_gibscbs_mono(self, produto_servico, ibscbs):
+        """Serialize <gIBSCBSMono> for single-phase CSTs (620).
 
-            # gCBS
-            gcbs = etree.SubElement(gibscbs, "gCBS")
-            etree.SubElement(gcbs, "pCBS").text = "{:.4f}".format(produto_servico.ibscbs_p_cbs or 0)
-            etree.SubElement(gcbs, "vCBS").text = "{:.2f}".format(produto_servico.ibscbs_v_cbs or 0)
+        PL_010h layout (NT 2025.002-RTC v1.50, type TMonofasia), enforced in
+        production since 2026-11-03: one ad rem group per tax, each with its
+        own <gMonoPadrao>, followed by the mandatory item totals. The ad
+        valorem, gMonoReten, gMonoRet and gpBioDiferenca groups are not emitted.
+
+            <gIBSCBSMono>
+                <gIBSMonoAdRem><gMonoPadrao>
+                    <qBCMono/><adRemIBS/><vIBSMono/>
+                </gMonoPadrao></gIBSMonoAdRem>
+                <gCBSMonoAdRem><gMonoPadrao>
+                    <qBCMono/><adRemCBS/><vCBSMono/>
+                </gMonoPadrao></gCBSMonoAdRem>
+                <vTotIBSMonoItem/>
+                <vTotCBSMonoItem/>
+            </gIBSCBSMono>
+        """
+        gibscbs_mono = etree.SubElement(ibscbs, "gIBSCBSMono")
+        q_bc_mono = "{:.4f}".format(produto_servico.ibscbs_q_bc_mono or 0)
+        for grupo, tag_ad_rem, ad_rem, tag_valor, valor in (
+            (
+                "gIBSMonoAdRem",
+                "adRemIBS",
+                produto_servico.ibscbs_ad_rem_ibs,
+                "vIBSMono",
+                produto_servico.ibscbs_v_ibs_mono,
+            ),
+            (
+                "gCBSMonoAdRem",
+                "adRemCBS",
+                produto_servico.ibscbs_ad_rem_cbs,
+                "vCBSMono",
+                produto_servico.ibscbs_v_cbs_mono,
+            ),
+        ):
+            gmono_padrao = etree.SubElement(etree.SubElement(gibscbs_mono, grupo), "gMonoPadrao")
+            etree.SubElement(gmono_padrao, "qBCMono").text = q_bc_mono
+            etree.SubElement(gmono_padrao, tag_ad_rem).text = "{:.4f}".format(ad_rem or 0)
+            etree.SubElement(gmono_padrao, tag_valor).text = "{:.2f}".format(valor or 0)
+        etree.SubElement(gibscbs_mono, "vTotIBSMonoItem").text = "{:.2f}".format(
+            produto_servico.ibscbs_v_tot_ibs_mono_item or 0
+        )
+        etree.SubElement(gibscbs_mono, "vTotCBSMonoItem").text = "{:.2f}".format(
+            produto_servico.ibscbs_v_tot_cbs_mono_item or 0
+        )
 
     def _serializar_is(self, produto_servico, tag_raiz):
-        """Serializa <IS> (Imposto Seletivo) como filho direto de <imposto>.
-
-        Type: TIS (PL 010b DFeTiposBasicos_v1.00.xsd)
-        Schema field names: CSTIS, cClassTribIS, vBCIS, pIS, vIS
-        """
+        """Serializa <IS> (TIS): CSTIS, cClassTribIS e, quando ha base, os valores."""
         is_tag = etree.SubElement(tag_raiz, "IS")
         etree.SubElement(is_tag, "CSTIS").text = produto_servico.is_cst_selec
+        etree.SubElement(is_tag, "cClassTribIS").text = produto_servico.is_c_class_trib
 
-        if produto_servico.is_c_class_trib:
-            etree.SubElement(is_tag, "cClassTribIS").text = produto_servico.is_c_class_trib
-
-        if produto_servico.is_cst_selec in ("01", "02"):
-            etree.SubElement(is_tag, "vBCIS").text = "{:.2f}".format(produto_servico.is_vbc or 0)
-            etree.SubElement(is_tag, "pIS").text = "{:.4f}".format(produto_servico.is_aliquota or 0)
-            etree.SubElement(is_tag, "vIS").text = "{:.2f}".format(produto_servico.is_valor or 0)
+        if not produto_servico.is_vbc:
+            return
+        etree.SubElement(is_tag, "vBCIS").text = "{:.2f}".format(produto_servico.is_vbc)
+        etree.SubElement(is_tag, "pIS").text = "{:.4f}".format(produto_servico.is_aliquota or 0)
+        if produto_servico.is_p_is_espec:
+            etree.SubElement(is_tag, "adRemIS").text = "{:.4f}".format(
+                produto_servico.is_p_is_espec
+            )
+        if produto_servico.is_u_trib:
+            etree.SubElement(is_tag, "uTrib").text = produto_servico.is_u_trib
+            etree.SubElement(is_tag, "qTrib").text = "{:.4f}".format(produto_servico.is_q_trib)
+        etree.SubElement(is_tag, "vIS").text = "{:.2f}".format(produto_servico.is_valor or 0)
 
     def _serializar_declaracao_importacao(
         self, produto_servico, tag_raiz="prod", retorna_string=True
@@ -1797,30 +1883,41 @@ class SerializacaoXML(Serializacao):
                 nota_fiscal.totais_tributos_aproximado
             )
 
+        has_is = any(p.is_cst_selec for p in nota_fiscal.produtos_e_servicos)
+        if has_is:
+            is_tot = etree.SubElement(total, "ISTot")
+            etree.SubElement(is_tot, "vIS").text = "{:.2f}".format(nota_fiscal.totais_is)
+
         # Reforma Tributaria - Totais IVA Dual (Group W03 - IBSCBSTot)
         # Type: TIBSCBSMonoTot (PL 010b DFeTiposBasicos_v1.00.xsd)
-        has_reforma = (
-            nota_fiscal.totais_vbc_ibscbs or nota_fiscal.totais_ibs or nota_fiscal.totais_cbs
-        )
-        if has_reforma:
+        # Emission follows the item counts, not the amounts: SEFAZ rejects with
+        # cStat 1119 ("Total de IBS e CBS nao informado") when an item carries
+        # <IBSCBS> and the total is missing, even when every amount is zero
+        # (Teste de Carga 2026, CST 222/550 with zeroed values).
+        has_mono = nota_fiscal.totais_mono_item_count > 0
+        has_gibscbs = nota_fiscal.totais_gibscbs_item_count > 0
+        if nota_fiscal.totais_ibscbs_item_count > 0:
             ibscbs_tot = etree.SubElement(total, "IBSCBSTot")
             etree.SubElement(ibscbs_tot, "vBCIBSCBS").text = "{:.2f}".format(
                 nota_fiscal.totais_vbc_ibscbs
             )
 
-            # gIBS (optional — emit if any IBS value exists)
-            if nota_fiscal.totais_ibs_uf or nota_fiscal.totais_ibs_mun or nota_fiscal.totais_ibs:
+            if has_gibscbs:
                 g_ibs = etree.SubElement(ibscbs_tot, "gIBS")
 
                 g_ibs_uf = etree.SubElement(g_ibs, "gIBSUF")
-                etree.SubElement(g_ibs_uf, "vDif").text = "0.00"
+                etree.SubElement(g_ibs_uf, "vDif").text = "{:.2f}".format(
+                    nota_fiscal.totais_v_dif_ibs_uf
+                )
                 etree.SubElement(g_ibs_uf, "vDevTrib").text = "0.00"
                 etree.SubElement(g_ibs_uf, "vIBSUF").text = "{:.2f}".format(
                     nota_fiscal.totais_ibs_uf
                 )
 
                 g_ibs_mun = etree.SubElement(g_ibs, "gIBSMun")
-                etree.SubElement(g_ibs_mun, "vDif").text = "0.00"
+                etree.SubElement(g_ibs_mun, "vDif").text = "{:.2f}".format(
+                    nota_fiscal.totais_v_dif_ibs_mun
+                )
                 etree.SubElement(g_ibs_mun, "vDevTrib").text = "0.00"
                 etree.SubElement(g_ibs_mun, "vIBSMun").text = "{:.2f}".format(
                     nota_fiscal.totais_ibs_mun
@@ -1830,17 +1927,51 @@ class SerializacaoXML(Serializacao):
                 etree.SubElement(g_ibs, "vCredPres").text = "0.00"
                 etree.SubElement(g_ibs, "vCredPresCondSus").text = "0.00"
 
-            # gCBS (optional — emit if any CBS value exists)
-            if nota_fiscal.totais_cbs:
                 g_cbs = etree.SubElement(ibscbs_tot, "gCBS")
-                etree.SubElement(g_cbs, "vDif").text = "0.00"
+                etree.SubElement(g_cbs, "vDif").text = "{:.2f}".format(nota_fiscal.totais_v_dif_cbs)
                 etree.SubElement(g_cbs, "vDevTrib").text = "0.00"
                 etree.SubElement(g_cbs, "vCBS").text = "{:.2f}".format(nota_fiscal.totais_cbs)
                 etree.SubElement(g_cbs, "vCredPres").text = "0.00"
                 etree.SubElement(g_cbs, "vCredPresCondSus").text = "0.00"
 
-            # gMono: not implemented yet (monofasia totals)
+            # gMono - totals da monofasia (DEV-1955)
+            # Per NT 2025.002-RTC schema TIBSCBSMonoTot, the <gMono> wrapper is
+            # itself optional (minOccurs=0) but, when present, ALL six children
+            # are REQUIRED (no minOccurs=0 inside). SEFAZ requires <gMono>
+            # whenever the NF-e contains items with <gIBSCBSMono>; omitting it
+            # raises cStat 1119 ("Total de IBS e CBS nao informado"). For the
+            # Teste de Carga 2026 scenario every value is "0.00", but the
+            # block itself must still be emitted.
+            if has_mono:
+                g_mono = etree.SubElement(ibscbs_tot, "gMono")
+                etree.SubElement(g_mono, "vIBSMono").text = "{:.2f}".format(
+                    nota_fiscal.totais_v_ibs_mono
+                )
+                etree.SubElement(g_mono, "vCBSMono").text = "{:.2f}".format(
+                    nota_fiscal.totais_v_cbs_mono
+                )
+                etree.SubElement(g_mono, "vIBSMonoReten").text = "{:.2f}".format(
+                    nota_fiscal.totais_v_ibs_mono_reten
+                )
+                etree.SubElement(g_mono, "vCBSMonoReten").text = "{:.2f}".format(
+                    nota_fiscal.totais_v_cbs_mono_reten
+                )
+                etree.SubElement(g_mono, "vIBSMonoRet").text = "{:.2f}".format(
+                    nota_fiscal.totais_v_ibs_mono_ret
+                )
+                etree.SubElement(g_mono, "vCBSMonoRet").text = "{:.2f}".format(
+                    nota_fiscal.totais_v_cbs_mono_ret
+                )
+
             # gEstornoCred: not implemented yet (estorno de credito totals)
+
+        if has_is:
+            etree.SubElement(total, "vNFTot").text = "{:.2f}".format(
+                nota_fiscal.totais_icms_total_nota
+                + nota_fiscal.totais_is
+                + nota_fiscal.totais_ibs
+                + nota_fiscal.totais_cbs
+            )
 
         # Transporte
         transp = etree.SubElement(raiz, "transp")
@@ -2165,50 +2296,22 @@ class SerializacaoQrcode(object):
 
         url = "p={}|{}".format(url, url_hash)
 
-        # url_chave -Texto com a URL de consulta por chave de acesso a ser impressa no DANFE NFC-e.
-        # Informar a URL da “Consulta por chave de acesso da NFC-e”.
-        # A mesma URL que deve estar informada no DANFE NFC-e para consulta por chave de acesso
-        lista_uf_padrao = ["PR", "CE", "RS", "RJ", "RO", "DF"]
-        if uf in lista_uf_padrao:
+        # As UFs abaixo divergem apenas em COMO montar o <qrCode>: para quais delas o caminho
+        # "QR" ja embute o host, e qual caminho vale por ambiente.
+        lista_uf_qr_sem_host = ["PR", "CE", "RS", "RJ", "RO", "DF", "MG"]
+        if uf in lista_uf_qr_sem_host:
             qrcode = NFCE[uf]["QR"] + url
-            url_chave = NFCE[uf]["URL"]
-        elif uf == "SP":
-            if tpamb == "1":
-                qrcode = NFCE[uf]["HTTPS"] + "www." + NFCE[uf]["QR"] + url
-                url_chave = NFCE[uf]["HTTPS"] + "www." + NFCE[uf]["URL"]
-            else:
-                qrcode = NFCE[uf]["HTTPS"] + "www.homologacao." + NFCE[uf]["QR"] + url
-                url_chave = NFCE[uf]["HTTPS"] + "www.homologacao." + NFCE[uf]["URL"]
-        # BA tem comportamento distindo para qrcode e url
-        elif uf == "BA":
-            if tpamb == "1":
-                qrcode = NFCE[uf]["HTTPS"] + NFCE[uf]["QR"] + url
-            else:
-                qrcode = NFCE[uf]["HOMOLOGACAO"] + NFCE[uf]["QR"] + url
-            url_chave = url_chave = NFCE[uf]["URL"]
-        # MG tem comportamento distintos para qrcode e url
-        elif uf == "MG":
-            qrcode = NFCE[uf]["QR"] + url
-            if tpamb == "1":
-                url_chave = NFCE[uf]["HTTPS"] + NFCE[uf]["URL"]
-            else:
-                url_chave = NFCE[uf]["HOMOLOGACAO"] + NFCE[uf]["URL"]
-        # AM tem comportamento distintos para qrcode e url
         elif uf == "AM":
-            if tpamb == "1":
-                qrcode = NFCE[uf]["HTTPS"] + NFCE[uf]["QR"] + url
-                url_chave = NFCE[uf]["HTTPS"] + NFCE[uf]["URL"]
-            else:
-                qrcode = NFCE[uf]["HTTPS"] + NFCE[uf]["QR_HOMOLOGACAO"] + url
-                url_chave = NFCE[uf]["HTTPS"] + NFCE[uf]["URL"]
-        # AC, RR, PA, SE
+            caminho_qr = NFCE[uf]["QR"] if tpamb == "1" else NFCE[uf]["QR_HOMOLOGACAO"]
+            qrcode = qrcode_host(uf, producao=tpamb == "1") + caminho_qr + url
+        # AC, AP, BA, ES, GO, MS, PA, PE, RR, SC, SE, SP
         else:
-            if tpamb == "1":
-                qrcode = NFCE[uf]["HTTPS"] + NFCE[uf]["QR"] + url
-                url_chave = NFCE[uf]["HTTPS"] + NFCE[uf]["URL"]
-            else:
-                qrcode = NFCE[uf]["HOMOLOGACAO"] + NFCE[uf]["QR"] + url
-                url_chave = NFCE[uf]["HOMOLOGACAO"] + NFCE[uf]["URL"]
+            qrcode = qrcode_host(uf, producao=tpamb == "1") + NFCE[uf]["QR"] + url
+
+        # <urlChave> e a URL da "Consulta por chave de acesso da NFC-e" impressa no DANFE
+        # NFC-e - registro oficial DIFERENTE do endereco do QR Code. url_consulta_chave
+        # devolve o valor completo; nunca concatene host aqui (DEV-2468).
+        url_chave = url_consulta_chave(uf, producao=tpamb == "1")
         # adicionta tag infNFeSupl com qrcode
         info = etree.Element("infNFeSupl")
         etree.SubElement(info, "qrCode").text = etree.CDATA(qrcode.strip())
@@ -2448,7 +2551,9 @@ class SerializacaoMDFe(Serializacao):
                     etree.SubElement(infCIOT, "CNPJ").text = item.cpfcnpj
 
         # Vale Pedágio
-        if modal_rodoviario.pedagio is not None:
+        # valePed must be omitted when there are no disp entries: an empty
+        # <valePed/> is rejected by the MDF-e modal schema (cStat 580).
+        if modal_rodoviario.pedagio:
             valePed = etree.SubElement(infANTT, "valePed")
             for num, item in enumerate(modal_rodoviario.pedagio):
                 disp = etree.SubElement(valePed, "disp")
@@ -2479,6 +2584,11 @@ class SerializacaoMDFe(Serializacao):
                     etree.SubElement(infContrato, "vContratoGlobal").text = "{:.2f}".format(
                         item.vContratoGlobal or 0
                     )
+
+        # infANTT is fully optional: omit it when no child was serialized
+        # (e.g. carga própria without RNTRC/CIOT/vale-pedágio/contratantes).
+        if len(infANTT) == 0:
+            rodo.remove(infANTT)
 
         # Veículo Tração
         if len(modal_rodoviario.veiculo_tracao) != 1:
