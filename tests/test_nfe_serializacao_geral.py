@@ -3,6 +3,8 @@
 
 import unittest
 
+from lxml import etree
+
 from pynfe import get_version
 from pynfe.entidades.cliente import Cliente
 from pynfe.entidades.emitente import Emitente
@@ -459,6 +461,22 @@ class SerializacaoNFeTestCase(unittest.TestCase):
             namespaces=self.ns_sig,
         )[0].text
         self.assertTrue(len(DigestValue) > 0)
+
+    def test_bandeira_cartao_no_xml(self):
+        self.preenche_emitente()
+        self.preenche_destinatario()
+        self.preenche_notafiscal_produto_cst00()
+        self.notafiscal.pagamentos.clear()
+        for opcoes in ({"t_band": 1}, {"t_band": "09"}, {"t_band": 99}, {}, {"t_band": None}):
+            self.notafiscal.adicionar_pagamento(t_pag="03", v_pag=1, tp_integra="2", **opcoes)
+
+        serializador = SerializacaoXML(_fonte_dados, homologacao=True)
+        xml = etree.fromstring(serializador.exportar(retorna_string=True).encode())
+        cartoes = xml.findall(".//ns:detPag/ns:card", self.ns)
+        self.assertEqual(
+            [cartao.findtext("ns:tBand", namespaces=self.ns) for cartao in cartoes],
+            ["01", "09", "99", None, None],
+        )
 
     def test_notafiscal_geral(self):
         # Preenche as classes do pynfe
