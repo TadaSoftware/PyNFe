@@ -1513,7 +1513,10 @@ class SerializacaoXML(Serializacao):
                     card = etree.SubElement(det, "card")
                     xmlw.write_txt(card, "tpIntegra", item.tp_integra, True)
                     xmlw.write_txt(card, "CNPJ", item.cnpj, False)
-                    xmlw.write_txt(card, "tBand", item.t_band, False)
+                    bandeira = str(item.t_band or "").strip()
+                    if len(bandeira) == 1 and "1" <= bandeira <= "9":
+                        bandeira = "0" + bandeira
+                    xmlw.write_txt(card, "tBand", bandeira, False)
                     xmlw.write_txt(card, "cAut", item.c_aut, False)
                 pag.append(det)
 
